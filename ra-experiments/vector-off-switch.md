@@ -3,9 +3,9 @@
 - **Status:** implementation experience, not a specification and not a conformance result.
 - **Run date:** 2026-11-18 (testnet groundwork 2026-11-16)
 - **Companion:** the slides shown to the group (not part of this PR). This document is the long
-  form. Two primitives are rated more conservatively here than on the slides (Identifier and
-  Revocability, one requirement each moved from validated to partial), and the hire cost in
-  section 5 is corrected.
+  form. One primitive is rated more conservatively here than on the slides (Revocability: one
+  requirement moved from validated to partial), the hire cost in section 5 is corrected, and the
+  vendor's later answers to the group are folded in (see 6.1, 6.5 and 7.2).
 - **Author:** [@tejaduggaraju](https://github.com/tejaduggaraju)
 
 > **Disclosure.** Apex Fusion presented Vector to the working group as a place to test the
@@ -41,7 +41,7 @@ are marked **not tested** throughout and are not claims either way.
 
 | # | Primitive (draft section) | Validated | Partial | Not tested |
 |---|---|---|---|---|
-| 1 | Identifier (3.1) | 2 | 2 | 3 |
+| 1 | Identifier (3.1) | 3 | 1 | 3 |
 | 2 | Accountability (3.2) | 3 | 0 | 4 |
 | 3 | Discovery metadata (3.3) | 2 | 0 | 3 |
 | 4 | Attestation (3.4) | 0 | 3 | 4 |
@@ -60,13 +60,17 @@ Headline observations:
   identity revoked afterwards, each on its own.
 - **Revocation by the principal alone worked at two levels** (authority, then identity) without
   the agent's cooperation.
-- **Propagation had no declared bound.** The hosted builder refused the revoked agent at once.
-  The public resolver showed `suspended (deactivationPending)` at about 20 s and `revoked`
-  (HTTP 410) at about 2.5 minutes.
+- **Propagation was fast on one path and minutes on another.** The hosted builder refused the
+  revoked agent at once. The public resolver showed `suspended (deactivationPending)` at about
+  20 s and `revoked` (HTTP 410) at about 2.5 minutes. Apex later stated that this follows its
+  method rule (suspended once the revocation is in a block, final after 30 confirmations, about
+  2 minutes) and that a table of bounds per path is planned; none is published yet.
 - **The enforcement point is the open question.** Both refusals came from Apex's hosted
   transaction builder, which is advisory (see 3.1). The repository source for the chain's
   validator scripts also encodes the checks, but it was read, not run, and the deployed scripts
-  were not confirmed to match it, so chain-side enforcement is unproven here.
+  were not confirmed to match it. Apex later stated that the vault contract checks the same limits
+  and that a transaction built without the builder would be rejected by the nodes; that was not
+  tested here, so chain-side enforcement is unproven in this run.
 - **Signed work was not affected by revocation.** The supplier's receipt and payment were not
   invalidated when the agent was revoked. The receipt was not re-verified afterwards.
 
@@ -377,9 +381,9 @@ parties are cleared; the name and identifier remain.
 |---|---|---|
 | Unique name, distinct from provider, responsible party and principal | Each agent got its own `did:vector`, separate from the keys that control it | validated |
 | Resolvable to current metadata and public keys | Gateway returned HTTP 200 while active, HTTP 410 after revoke | validated |
-| Known before use, cryptographically bound | The DID was known before the registration was signed. Per the vendor's documentation it is derived from the controlling key; the derivation was not verified | partial |
-| Historically verifiable | Tombstone keeps name and identifier, but keys and parties are cleared; history lives on the ledger, not the resolver view | partial |
-| Stable across rotation, with auditable rotation | No key rotation exercised | not tested |
+| Known before use, cryptographically bound | The run record notes the DID was known before signing. Apex states that the DID is the hash of a ledger output consumed at registration, not a hash of a key; this was not verified. The slides shown to the group described the DID as derived from the key, which this contradicts | partial |
+| Historically verifiable | After revocation the current resolution returns HTTP 410 with no keys or parties, but resolving with `versionTime=2026-11-18T20:00:00Z` returned the pre-revocation record with its key and accountable party (checked after the run, in a read-only query) | validated |
+| Stable across rotation, with auditable rotation | No key rotation exercised. Apex states that a controller change takes the old and new key and keeps the DID | not tested |
 | Binding to provider (not only the responsible party) | Only the accountable-party binding was shown | not tested |
 | Resolution across registries | Only the Vector gateway was used | not tested |
 
@@ -434,12 +438,17 @@ not used.
 | Delegator, delegatee, constraints, credential, state | Action, escrow script, 5 AP3X per payment, 20 per 24 h, 24 h expiry, no sub-delegation | validated |
 | Delegator can withdraw the grant | A burned the delegation token alone | validated |
 | Verified at use, not from the agent's own account | In-limit hire passed; 7 AP3X hire refused. But the refusals came from Apex's hosted builder, which is advisory | partial |
-| Chain-side enforcement | Validator source read in `Apex-Fusion/agents-marketplace`; not run, deployed script not confirmed, no rejected transaction forced on-chain | partial |
+| Chain-side enforcement | Validator source read in `Apex-Fusion/agents-marketplace`; not run, deployed script not confirmed, no rejected transaction forced on-chain. Apex states the vault contract checks the per-transaction and per-period limits on-chain, so that a transaction built without the builder is rejected by the nodes | partial |
 | Counterparties as a constraint | Not tested. Resources name the escrow script, not a supplier, so "hire outside the grant" is probably a client check, not a chain refusal | not tested |
 | Multi-hop narrowing, with a revocation time bound per hop | Not tested | not tested |
 | Root issuance | Not tested | not tested |
 
-Single hop, single delegate works. The enforcement point is the open question. From source, the
+Single hop, single delegate works. The enforcement point is the open question. Apex's stated
+position is that the vault contract
+([`vault/handlers.ak`](https://github.com/Apex-Fusion/agents-marketplace/blob/main/contracts/identity-marketplace/lib/identity_marketplace/vault/handlers.ak))
+enforces both limits and that the builder checks first only so that the refusal can name the
+rule; a node-side check (the node judging the transaction and returning the contract's own
+refusal) is a requested option on the vendor's tool. From source, the
 vault handler and delegation chain check that the delegation is a reference input, the delegate
 signed, the action and resource are covered, the time window holds, the delegate record is
 Active, `amount <= per_tx` and `spent <= total`. It was not confirmed that the deployed script
@@ -452,7 +461,7 @@ matches the repository.
 | Available to the principal or accountable party, without the agent | Undelegate and identity revoke each signed by A alone | validated |
 | Targets a specific credential or delegation | Delegation burned separately from identity | validated |
 | Revoked authority stops being usable | Builder refused B at once; new delegation to a revoked B refused. Both refusals came from the advisory builder, not from a chain rejection | partial |
-| Propagates within a bounded time window | Resolver showed suspended at about 20 s and revoked at about 2.5 min; no declared bound | partial |
+| Propagates within a bounded time window | Resolver showed suspended at about 20 s and revoked at about 2.5 min, which Apex states follows its method rule (30 confirmations, about 2 minutes). No per-path table of bounds is published yet, and only the resolver path was timed | partial |
 | Logged in a tamper-evident record | Ledger records it publicly; log review not tested | partial |
 | Cascade to all subagents in the delegation tree | No subagent in the run | not tested |
 | Holds across organisational and trust-domain boundaries | No push of revocation to outside systems was observed; the supplier receipt and payment were not affected | not tested |
@@ -472,9 +481,11 @@ transaction onto the chain, which would risk funds, so that case is open.
 
 Three views gave three answers: the builder refused immediately, the resolver showed
 `suspended (deactivationPending)` at about 20 s, and showed `revoked` at about 2.5 min. A
-relying party using only the resolver would have a window of minutes. The draft asks for bounded
-propagation; the run suggests the bound should say *which view* of revocation it applies to
-(issuer record, builder, resolver, relying party cache).
+relying party using only the resolver would have a window of minutes. Apex states that this
+follows its method text: a revocation shows as suspended once it is in a block and becomes final
+after 30 confirmations (about 2 minutes), and a table of the bound for each path is planned. The
+draft asks for bounded propagation; the run suggests the bound should say *which view* of
+revocation it applies to (issuer record, builder, resolver, relying party cache).
 
 ### 7.3 Revocation does not unwind signed work
 
@@ -648,6 +659,11 @@ Testnet groundwork (2026-11-16): 5 AP3X self-send,
 | **Total** | **about 4.72** | supplier received 3 |
 
 ## Appendix D. Sources
+
+Statements attributed to Apex above as "Apex states" were made by the vendor in the working
+group's Discord channel after the presentation; they were checked against the public source where
+noted, and otherwise not independently tested. The `versionTime` query in 6.1 was run by the
+author after the run.
 
 - Working group: https://github.com/aaif/wg-identity-and-trust
 - Reference Architecture working document (draft as of 2026-11-16; section numbers may have
