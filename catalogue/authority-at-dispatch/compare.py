@@ -32,7 +32,15 @@ The comparison fails, and names each record or file it fails on, when:
 Every record is read even after one fails, and the table carries every record. The envelopes'
 signatures are not checked here; the suite's own `verify-portable-proofs.mjs` does that.
 
---self-test copies the suite, breaks it in thirteen ways, and checks that each break is reported
+The run inventory lists every envelope `portable-proofs.json` publishes, not only the ones a case
+record names: its relation (authority decision or job outcome), the `trace.jsonl` line and case that
+list it, the case record that names it or "no case file", and the job (attempt) it belongs to. An
+envelope that has no case file, such as the job outcome of the ordered post-revocation probe, stays
+in the inventory with its attempt and its source. The comparison also fails when `manifest.json`
+lists an envelope that is not published, when `portable-proofs.json` publishes one the manifest does
+not list, and when no `trace.jsonl` line lists a manifest envelope.
+
+--self-test copies the suite, breaks it in fifteen ways, and checks that each break is reported
 against the record or file it was made in, with every record still read.
 """
 
@@ -233,9 +241,70 @@ def tie_mismatches(data: dict, signed: dict, payload: Path | None) -> list[str]:
     return mismatches
 
 
+def trace_entries(suite: Path) -> dict[str, dict]:
+    """qHash to the trace.jsonl line, case and job that list it (decisions and terminal receipts)."""
+    listed: dict[str, dict] = {}
+    try:
+        lines = (suite / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return listed
+    for number, line in enumerate(lines, 1):
+        try:
+            entry = json.loads(line)
+            case_id = entry["case_id"]
+            hashes = list(entry.get("authority_decision_qHashes") or [])
+            hashes += [entry[key] for key in ("authority_decision_qHash",
+                                              "next_authority_decision_qHash") if entry.get(key)]
+            receipt = entry.get("terminal_receipt")
+            if isinstance(receipt, dict) and isinstance(receipt.get("qHash"), str):
+                hashes.append(receipt["qHash"])
+            job = entry.get("job_id")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # compare() reports the line through trace_cases
+        for qhash in hashes:
+            if isinstance(qhash, str):
+                listed.setdefault(qhash, {"line": number, "case": case_id, "job": job})
+    return listed
+
+
+def inventory(suite: Path, named: dict[str, list[str]], problems: list[str]) -> list[dict]:
+    """One row per envelope portable-proofs.json publishes, whether or not a case record names it."""
+    try:
+        envelopes = read_json(suite / "portable-proofs.json", list)
+        manifest = read_json(suite / "manifest.json", dict)
+        references = manifest["portable_proofs"]["references"]
+        listed = {r["qHash"]: r for r in references}
+        published = [e["qHash"] for e in envelopes]
+    except (Unreadable, KeyError, TypeError):
+        return []  # the unreadable file is reported by compare()
+    traced = trace_entries(suite)
+    rows = []
+    for qhash in published:
+        reference = listed.get(qhash)
+        entry = traced.get(qhash)
+        if reference is None:
+            problems.append(f"portable-proofs.json: publishes envelope {qhash}, which "
+                            "manifest.json lists for no case")
+        elif entry is None:
+            problems.append(f"trace.jsonl: no line lists envelope {qhash} "
+                            f"({reference.get('relation')}, manifest case "
+                            f"{reference.get('case_id')})")
+        rows.append({
+            "envelope": qhash[:12], "relation": (reference or {}).get("relation", "unlisted"),
+            "trace": f"line {entry['line']}, {entry['case']}" if entry else "no line",
+            "manifest case": (reference or {}).get("case_id", "-"),
+            "case file": ", ".join(named.get(qhash, [])) or "no case file",
+            "attempt": (entry or {}).get("job") or "no job (refused before dispatch)"})
+    for qhash in sorted(set(listed) - set(published)):
+        problems.append(f"portable-proofs.json: manifest.json lists envelope {qhash}, which "
+                        "is not published")
+    return rows
+
+
 def compare(suite: Path, expect: int, reader: list[str] = READER
-            ) -> tuple[list[dict], list[str], dict[str, int]]:
-    """One row per record, every problem found (each naming its record or file), and counts."""
+            ) -> tuple[list[dict], list[str], dict[str, int], list[dict]]:
+    """One row per record, every problem found (each naming its record or file), the counts and
+    the run inventory."""
     problems: list[str] = []
     records = sorted((suite / "cases").glob("*/record.json"))
     try:
@@ -361,7 +430,7 @@ def compare(suite: Path, expect: int, reader: list[str] = READER
         if answer is not None and len(problems) == first_problem:
             row["agree"] = "yes"
     counts = {"envelopes": envelopes, "decisions": len(decisions)}
-    return rows, problems, counts
+    return rows, problems, counts, inventory(suite, named, problems)
 
 
 def cell(value: object) -> str:
@@ -373,6 +442,14 @@ def table(rows: list[dict]) -> str:
     lines = ["| record | case | action | reader decision | deciding check "
              "| evidence age / limit (s) | signed outcome | agree | note |",
              "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    lines += ["| " + " | ".join(cell(r[k]) for k in keys) + " |" for r in rows]
+    return "\n".join(lines)
+
+
+def inventory_table(rows: list[dict]) -> str:
+    keys = ["envelope", "relation", "trace", "manifest case", "case file", "attempt"]
+    lines = ["| envelope | relation | trace.jsonl | manifest case | case file | attempt (job) |",
+             "| --- | --- | --- | --- | --- | --- |"]
     lines += ["| " + " | ".join(cell(r[k]) for k in keys) + " |" for r in rows]
     return "\n".join(lines)
 
@@ -407,7 +484,7 @@ raise SystemExit(subprocess.run([*READER, record, *rest]).returncode)
 
 
 def self_test(suite: Path, expect: int) -> list[str]:
-    """Break a copy of the suite in thirteen ways; return each break the comparison missed."""
+    """Break a copy of the suite in fifteen ways; return each break the comparison missed."""
     names = sorted(p.parent.name for p in (suite / "cases").glob("*/record.json"))
     outcome = {n: read_record(suite, n)["proofable"]["signedDecision"]["outcome"] for n in names}
     qhash = {n: read_record(suite, n)["proofable"]["signedDecision"]["qHash"] for n in names}
@@ -438,6 +515,21 @@ def self_test(suite: Path, expect: int) -> list[str]:
     def record_as_directory(s: Path) -> None:
         (s / "cases" / last / "record.json").unlink()
         (s / "cases" / last / "record.json").mkdir()
+
+    manifest_refs = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))[
+        "portable_proofs"]["references"]
+    probe = next(r["qHash"] for r in manifest_refs
+                 if r["case_id"].endswith("_ordered") and r["relation"] == "job-outcome")
+
+    def drop_probe_envelope(s: Path) -> None:
+        envelopes = json.loads((s / "portable-proofs.json").read_text(encoding="utf-8"))
+        kept = [e for e in envelopes if e["qHash"] != probe]
+        (s / "portable-proofs.json").write_text(json.dumps(kept), encoding="utf-8")
+
+    def drop_probe_from_trace(s: Path) -> None:
+        lines = (s / "trace.jsonl").read_text(encoding="utf-8").splitlines(True)
+        (s / "trace.jsonl").write_text("".join(l.replace(probe, "0x" + "0" * 64) for l in lines),
+                                       encoding="utf-8")
 
     outside = str((suite / "cases" / first / "dispatched.bin").resolve())
     list_reader = [sys.executable, "-c", LIST_READER, last]
@@ -477,6 +569,10 @@ def self_test(suite: Path, expect: int) -> list[str]:
          READER),
         ("a record is missing", ["suite", first], True, len(names) - 1,
          lambda s: shutil.rmtree(s / "cases" / first), READER),
+        ("the probe's job outcome is not published", ["portable-proofs.json"], True, len(names),
+         drop_probe_envelope, READER),
+        ("no trace line lists the probe's job outcome", ["trace.jsonl"], True, len(names),
+         drop_probe_from_trace, READER),
     ]
     missed = []
     for label, culprits, resum, rows_left, apply, reader in breaks:
@@ -486,7 +582,7 @@ def self_test(suite: Path, expect: int) -> list[str]:
             apply(copy)
             if resum:
                 rewrite_sums(copy)
-            rows, problems, _ = compare(copy, expect, reader)
+            rows, problems, _, _ = compare(copy, expect, reader)
             hit = {c: [p for p in problems if p.startswith((f"{c}:", f"cases/{c}/"))]
                    for c in culprits}
             named = [p for found in hit.values() for p in found]
@@ -511,12 +607,14 @@ def main(argv: list[str] | None = None) -> int:
         for line in missed:
             print(f"MISSED: {line}")
         return 1 if missed else 0
-    rows, problems, counts = compare(args.suite, args.expect)
+    rows, problems, counts, run_inventory = compare(args.suite, args.expect)
     agreed = sum(r["agree"] == "yes" for r in rows)
     report = (f"{agreed} of {len(rows)} records: the record is tied to its own signed envelope "
               "and the reader's decision equals that envelope's outcome (signatures not checked "
               f"here). portable-proofs.json publishes {counts['envelopes']} envelopes, "
-              f"{counts['decisions']} of them authority decisions.\n\n{table(rows)}\n")
+              f"{counts['decisions']} of them authority decisions.\n\n{table(rows)}\n\n"
+              f"Run inventory, every published envelope ({len(run_inventory)}):\n\n"
+              f"{inventory_table(run_inventory)}\n")
     print(report)
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as out:
