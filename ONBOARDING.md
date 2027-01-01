@@ -44,7 +44,7 @@ These materials have informed presentations or recurring discussions. They are u
 - [Solving the Identity Crisis for AI Agents](https://www.uber.com/blog/solving-the-agent-identity-crisis/), by Matt Mathew and the Uber Engineering Security team: agent registration, SPIFFE/SPIRE workload attestation, per-hop token exchange, actor chains, and policy enforcement.
 - [SPIFFE/SPIRE](https://spiffe.io/docs/latest/spiffe-about/overview/): a strong workload-identity foundation whose use for agents raises additional questions about human delegation semantics, agent-level identity, and portable authority across trust domains. Presenter attribution for the earlier I&T discussion still needs to be confirmed.
 - [NVIDIA Secure Agent Workspace reference design](https://docs.nvidia.com/enterprise-reference-architectures/secure-agent-workspace-reference-design/latest/what-is-secure-agent-workspace.html): a layered identity, delegation, and policy-enforcement design evaluated by the group.
-- [IETF AI Agent Authentication and Authorization draft](https://datatracker.ietf.org/doc/draft-klrc-aiagent-auth/): related protocol work that helps the group distinguish between existing standards and unresolved gaps.
+- [IETF AI Identity Management System draft](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/): the WIMSE working group Internet-Draft that replaces the earlier [AI Agent Authentication and Authorization draft](https://datatracker.ietf.org/doc/draft-klrc-aiagent-auth/03/) (draft-klrc-aiagent-auth-03); related protocol work that helps the group distinguish between existing standards and unresolved gaps.
 
 For proposed follow-up presentations and topics that still need an owner or decision, see [Outstanding Agenda Topics](AGENDA.md).
 
